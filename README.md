@@ -103,6 +103,14 @@ uv run pytest
 ## Docker
 
 ```bash
+docker compose up -d --build   # сборка + запуск (берёт переменные из .env)
+docker compose logs -f         # логи
+docker compose down            # остановка
+```
+
+Без compose:
+
+```bash
 docker build -t isbn-service .
 docker run -p 8000:8000 --env-file .env isbn-service
 ```
