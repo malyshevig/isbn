@@ -13,6 +13,7 @@ dependencies = [
     "setuptools>=75,<81",  # isbnlib needs pkg_resources (removed in setuptools 82+)
     "openai>=1.40",
     "ddgs>=9.0",
+    "langfuse>=5.4,<6",
 ]
 
 [project.optional-dependencies]

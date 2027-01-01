@@ -2,6 +2,8 @@
 
 import logging
 
+from langfuse import observe
+
 from . import isbn_lookup, llm_lookup
 from .cache import TTLCache
 from .config import Settings
@@ -31,6 +33,7 @@ class BookService:
         self._settings = settings
         self._cache = TTLCache(settings.cache_ttl_seconds, settings.cache_max_size)
 
+    @observe()
     async def find_book(self, raw_isbn: str) -> BookInfo:
         isbn = isbn_lookup.normalize_isbn(raw_isbn)
         if isbn is None:

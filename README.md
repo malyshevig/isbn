@@ -108,6 +108,17 @@ Swagger UI: http://localhost:8000/docs
 | `CB_SUCCESS_THRESHOLD` | `2` | Успешных probe-запросов чтобы снова замкнуть цепь |
 | `CACHE_TTL_SECONDS` | `86400` | Время жизни кэша |
 | `CACHE_MAX_SIZE` | `1024` | Максимум записей в кэше |
+| `LANGFUSE_HOST` | `http://chuk:3000` | Хост Langfuse (LLM-observability) |
+| `LANGFUSE_PUBLIC_KEY` | — | Публичный ключ проекта Langfuse |
+| `LANGFUSE_SECRET_KEY` | — | Секретный ключ проекта Langfuse |
+
+## Observability (Langfuse)
+
+Трассировка LLM-вызовов подключена через Langfuse (drop-in интеграция OpenAI +
+`@observe()` на `find_book` и LLM-fallback). Трассировка **best-effort**: включается
+только если заданы обе пары ключей `LANGFUSE_PUBLIC_KEY` + `LANGFUSE_SECRET_KEY`
+(Langfuse UI → Settings → API Keys). Без ключей сервис работает как обычно,
+трассировка выключена.
 
 ## Тесты
 
@@ -125,7 +136,7 @@ cp .env.example .env   # укажите LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
 docker compose up --build -d
 ```
 
-Сервис будет доступен на http://localhost:8000 (Swagger: http://localhost:8000/docs).
+Сервис будет доступен на http://localhost:8025 (Swagger: http://localhost:8025/docs).
 
 Полезные команды:
 
@@ -135,7 +146,7 @@ docker compose ps                     # статус и healthcheck
 docker compose down                   # остановить
 ```
 
-Порт можно переопределить переменной `ISBN_PORT` (по умолчанию 8000):
+Порт можно переопределить переменной `ISBN_PORT` (по умолчанию 8025):
 
 ```bash
 ISBN_PORT=9090 docker compose up -d
@@ -143,9 +154,9 @@ ISBN_PORT=9090 docker compose up -d
 
 Все переменные из таблицы «Конфигурация» читаются из `.env` автоматически.
 
-### Вручную
+### Без Docker Compose
 
 ```bash
 docker build -t isbn-service .
-docker run -p 8000:8000 --env-file .env isbn-service
+docker run -p 8025:8000 --env-file .env isbn-service
 ```

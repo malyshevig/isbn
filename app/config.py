@@ -18,7 +18,10 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.0
     llm_max_iterations: int = 5
 
-    # --- Web search (DuckDuckGo) ---
+    # --- Web search ---
+    # Comma-delimited ddgs backends to use, tried in order. "yandex" works
+    # reliably; DuckDuckGo/Startpage/Yahoo time out from this network.
+    search_backends: str = "yandex"
     search_max_results: int = 5
 
     # --- isbnlib ---
@@ -35,6 +38,12 @@ class Settings(BaseSettings):
     # --- Response cache ---
     cache_ttl_seconds: int = 24 * 3600
     cache_max_size: int = 1024
+
+    # --- Langfuse (LLM observability). Tracing is enabled only when both
+    # public and secret keys are set; otherwise it stays a no-op. ---
+    langfuse_host: str = "http://chuk:3000"
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
 
 
 @lru_cache
