@@ -7,25 +7,30 @@ import isbnlib
 
 logger = logging.getLogger(__name__)
 
+# isbnlib web services to try, in order. OpenLibrary is reliable;
+# Google Books ("goob") is richer but rate-limits aggressively.
+ISBNLIB_SERVICES = ("openl", "goob")
+
 
 def normalize_isbn(raw: str) -> str | None:
     """Validate and normalize an ISBN to canonical ISBN-13 form."""
     cleaned = isbnlib.clean(raw)
     if isbnlib.is_isbn10(cleaned) or isbnlib.is_isbn13(cleaned):
-        return isbnlib.canonical(cleaned)
+        return isbnlib.to_isbn13(cleaned)
     return None
 
 
 def _fetch(isbn: str) -> dict | None:
-    """Blocking isbnlib lookup; returns raw metadata dict or None."""
-    try:
-        meta = isbnlib.meta(isbn)
-    except Exception:  # network errors, registry failures, ...
-        logger.exception("isbnlib lookup failed for %s", isbn)
-        return None
-    if not meta:
-        return None
-    return meta
+    """Blocking isbnlib lookup; tries services in order, returns metadata or None."""
+    for service in ISBNLIB_SERVICES:
+        try:
+            meta = isbnlib.meta(isbn, service=service)
+        except Exception:  # network errors, rate limits, registry failures, ...
+            logger.warning("isbnlib service %r failed for %s", service, isbn, exc_info=True)
+            continue
+        if meta:
+            return meta
+    return None
 
 
 def _cover_url(isbn: str) -> str | None:
@@ -37,7 +42,10 @@ def _cover_url(isbn: str) -> str | None:
 
 def _to_book_info(isbn: str, meta: dict) -> dict:
     authors_raw = meta.get("Authors") or ""
-    authors = [a.strip() for a in authors_raw.split(",") if a.strip()]
+    if isinstance(authors_raw, list):
+        authors = [str(a).strip() for a in authors_raw if str(a).strip()]
+    else:
+        authors = [a.strip() for a in str(authors_raw).split(",") if a.strip()]
     year_raw = str(meta.get("Year") or "").strip()
     year = int(year_raw) if year_raw.isdigit() else None
     return {

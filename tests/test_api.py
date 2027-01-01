@@ -53,7 +53,7 @@ def test_llm_fallback(client, monkeypatch):
 
     monkeypatch.setattr("app.isbn_lookup.lookup", miss)
     monkeypatch.setattr("app.llm_lookup.lookup", llm_hit)
-    r = client.get("/api/v1/books/9783160158432")
+    r = client.get("/api/v1/books/9783161484100")
     assert r.status_code == 200
     data = r.json()
     assert data["source"] == "llm"
@@ -69,7 +69,7 @@ def test_not_found(client, monkeypatch):
 
     monkeypatch.setattr("app.isbn_lookup.lookup", miss)
     monkeypatch.setattr("app.llm_lookup.lookup", llm_miss)
-    r = client.get("/api/v1/books/9783160158432")
+    r = client.get("/api/v1/books/9783161484100")
     assert r.status_code == 404
 
 
@@ -82,7 +82,7 @@ def test_llm_failure_returns_502(client, monkeypatch):
 
     monkeypatch.setattr("app.isbn_lookup.lookup", miss)
     monkeypatch.setattr("app.llm_lookup.lookup", llm_fail)
-    r = client.get("/api/v1/books/9783160158432")
+    r = client.get("/api/v1/books/9783161484100")
     assert r.status_code == 502
 
 
