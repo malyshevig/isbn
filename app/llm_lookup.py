@@ -1,17 +1,41 @@
-"""LLM fallback: an OpenAI-compatible agent with DuckDuckGo web search."""
+"""LLM fallback: an OpenAI-compatible agent with web search (Yandex/Google)."""
 
 import asyncio
+import importlib
 import json
 import logging
 import re
 
 from ddgs import DDGS
+from ddgs.engines import ENGINES
 from langfuse import observe
 from langfuse.openai import AsyncOpenAI
 
 from .config import Settings
 
 logger = logging.getLogger(__name__)
+
+# ddgs marks some engines (yandex, google) as disabled, so they are missing from
+# the ENGINES registry. Register the ones we want to use on demand.
+_EXTRA_ENGINES = {
+    "yandex": ("ddgs.engines.yandex", "Yandex"),
+    "google": ("ddgs.engines.google", "Google"),
+}
+
+
+def _register_engines(names: list[str]) -> None:
+    """Make disabled ddgs engines available to the backend selector."""
+    for name in names:
+        if name in ENGINES["text"]:
+            continue
+        mod_name, cls_name = _EXTRA_ENGINES.get(name, (None, None))
+        if not mod_name:
+            continue
+        try:
+            module = importlib.import_module(mod_name)
+            ENGINES["text"][name] = getattr(module, cls_name)
+        except Exception:
+            logger.warning("Could not register search engine %r", name)
 
 SYSTEM_PROMPT = """\
 You are a book metadata assistant. You receive an ISBN and must find accurate
@@ -45,7 +69,7 @@ WEB_SEARCH_TOOL = {
     "type": "function",
     "function": {
         "name": "web_search",
-        "description": "Search the web (DuckDuckGo) and return top results.",
+        "description": "Search the web and return top results.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -60,14 +84,21 @@ WEB_SEARCH_TOOL = {
 }
 
 
-def web_search(query: str, max_results: int) -> list[dict]:
-    """Blocking DuckDuckGo search; returns a list of result dicts."""
-    try:
-        with DDGS() as ddgs:
-            raw = ddgs.text(query, max_results=max_results) or []
-    except Exception:
-        logger.exception("DuckDuckGo search failed for query: %s", query)
-        return []
+def web_search(query: str, max_results: int, backends: str = "yandex", retries: int = 2) -> list[dict]:
+    """Blocking web search via the configured ddgs backends; returns result dicts."""
+    names = [b.strip() for b in backends.split(",") if b.strip()]
+    _register_engines(names)
+    backend = ",".join(names) if names else "auto"
+    raw: list = []
+    for attempt in range(max(1, retries)):
+        try:
+            with DDGS() as ddgs:
+                raw = ddgs.text(query, backend=backend, max_results=max_results) or []
+            break
+        except Exception:
+            if attempt >= retries - 1:
+                logger.exception("Web search failed for query: %s (backends=%s)", query, backend)
+                return []
     results = []
     for item in raw:
         results.append(
@@ -167,7 +198,7 @@ async def _agent_lookup(isbn: str, settings: Settings) -> dict | None:
                     args = {}
                 query = str(args.get("query") or isbn)
                 results = await asyncio.to_thread(
-                    web_search, query, settings.search_max_results
+                    web_search, query, settings.search_max_results, settings.search_backends
                 )
                 content = json.dumps(results, ensure_ascii=False)
             messages.append(
@@ -184,7 +215,7 @@ async def _agent_lookup(isbn: str, settings: Settings) -> dict | None:
 async def _single_shot_lookup(isbn: str, settings: Settings) -> dict | None:
     """Fallback for endpoints without tool support: search first, then ask."""
     results = await asyncio.to_thread(
-        web_search, f"{isbn} book", settings.search_max_results
+        web_search, f"{isbn} book", settings.search_max_results, settings.search_backends
     )
     client = _client(settings)
     messages = [

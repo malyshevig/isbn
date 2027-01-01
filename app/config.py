@@ -18,7 +18,10 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.0
     llm_max_iterations: int = 5
 
-    # --- Web search (DuckDuckGo) ---
+    # --- Web search ---
+    # Comma-delimited ddgs backends to use, tried in order. "yandex" works
+    # reliably; DuckDuckGo/Startpage/Yahoo time out from this network.
+    search_backends: str = "yandex"
     search_max_results: int = 5
 
     # --- isbnlib ---
