@@ -24,6 +24,14 @@ class Settings(BaseSettings):
     # --- isbnlib ---
     isbnlib_timeout: float = 10.0
 
+    # --- Resilience: retry + circuit breaker (isbnlib and LLM) ---
+    retry_max_attempts: int = 3  # total tries per call (1 initial + retries)
+    retry_base_delay: float = 0.5  # seconds before the first retry
+    retry_max_delay: float = 8.0  # cap for a single backoff delay
+    cb_failure_threshold: int = 5  # consecutive failures before opening
+    cb_recovery_timeout: float = 30.0  # seconds to wait before probing again
+    cb_success_threshold: int = 2  # probe successes needed to close again
+
     # --- Response cache ---
     cache_ttl_seconds: int = 24 * 3600
     cache_max_size: int = 1024

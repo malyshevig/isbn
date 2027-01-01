@@ -9,8 +9,36 @@ from ddgs import DDGS
 from openai import AsyncOpenAI
 
 from .config import Settings
+from .resilience import (
+    CircuitBreaker,
+    RetryPolicy,
+    retry_with_backoff,
+)
 
 logger = logging.getLogger(__name__)
+
+# Shared circuit breaker + retry policy for all LLM calls. Built lazily from
+# settings so the breaker state persists across requests (fail fast while down).
+_breaker: CircuitBreaker | None = None
+_retry: RetryPolicy | None = None
+
+
+def _resilience() -> tuple[CircuitBreaker, RetryPolicy]:
+    global _breaker, _retry
+    if _breaker is None or _retry is None:
+        s = Settings()
+        _breaker = CircuitBreaker(
+            "llm",
+            failure_threshold=s.cb_failure_threshold,
+            recovery_timeout=s.cb_recovery_timeout,
+            success_threshold=s.cb_success_threshold,
+        )
+        _retry = RetryPolicy(
+            max_attempts=s.retry_max_attempts,
+            base_delay=s.retry_base_delay,
+            max_delay=s.retry_max_delay,
+        )
+    return _breaker, _retry
 
 SYSTEM_PROMPT = """\
 You are a book metadata assistant. You receive an ISBN and must find accurate
@@ -138,6 +166,28 @@ def _client(settings: Settings) -> AsyncOpenAI:
     )
 
 
+async def _chat(
+    client: AsyncOpenAI,
+    settings: Settings,
+    messages: list,
+    tools: list | None = None,
+):
+    """Chat completion with retry + backoff for transient provider errors."""
+    _, retry = _resilience()
+
+    async def _call():
+        kwargs = {
+            "model": settings.llm_model,
+            "messages": messages,
+            "temperature": settings.llm_temperature,
+        }
+        if tools is not None:
+            kwargs["tools"] = tools
+        return await client.chat.completions.create(**kwargs)
+
+    return await retry_with_backoff(_call, retry, description="LLM completion")
+
+
 async def _agent_lookup(isbn: str, settings: Settings) -> dict | None:
     """Tool-calling agent loop: the model searches the web until it answers."""
     client = _client(settings)
@@ -146,12 +196,7 @@ async def _agent_lookup(isbn: str, settings: Settings) -> dict | None:
         {"role": "user", "content": f"Find book metadata for ISBN {isbn}."},
     ]
     for _ in range(settings.llm_max_iterations):
-        response = await client.chat.completions.create(
-            model=settings.llm_model,
-            messages=messages,
-            tools=[WEB_SEARCH_TOOL],
-            temperature=settings.llm_temperature,
-        )
+        response = await _chat(client, settings, messages, tools=[WEB_SEARCH_TOOL])
         message = response.choices[0].message
         if not message.tool_calls:
             data = _extract_json(message.content or "")
@@ -197,25 +242,31 @@ async def _single_shot_lookup(isbn: str, settings: Settings) -> dict | None:
             ),
         },
     ]
-    response = await client.chat.completions.create(
-        model=settings.llm_model,
-        messages=messages,
-        temperature=settings.llm_temperature,
-    )
+    response = await _chat(client, settings, messages)
     data = _extract_json(response.choices[0].message.content or "")
     return _to_book_info(isbn, data) if data else None
 
 
 async def lookup(isbn: str, settings: Settings) -> dict | None:
-    """LLM fallback lookup. Returns a BookInfo dict, None, or raises LookupError."""
-    try:
-        return await _agent_lookup(isbn, settings)
-    except Exception:
-        logger.exception(
-            "LLM agent lookup failed for %s; trying single-shot mode", isbn
-        )
-    try:
-        return await _single_shot_lookup(isbn, settings)
-    except Exception:
-        logger.exception("LLM single-shot lookup failed for %s", isbn)
-        raise LookupError(f"LLM lookup failed for {isbn}") from None
+    """LLM fallback lookup. Returns a BookInfo dict, None, or raises LookupError.
+
+    Wrapped in a circuit breaker: if the LLM provider keeps failing we stop
+    calling it and raise CircuitOpenError (mapped to 503) instead of piling on
+    more doomed requests.
+    """
+    breaker, _ = _resilience()
+
+    async def _do_lookup() -> dict | None:
+        try:
+            return await _agent_lookup(isbn, settings)
+        except Exception:
+            logger.exception(
+                "LLM agent lookup failed for %s; trying single-shot mode", isbn
+            )
+        try:
+            return await _single_shot_lookup(isbn, settings)
+        except Exception:
+            logger.exception("LLM single-shot lookup failed for %s", isbn)
+            raise LookupError(f"LLM lookup failed for {isbn}") from None
+
+    return await breaker.call(_do_lookup)

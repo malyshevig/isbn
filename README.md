@@ -26,6 +26,27 @@ GET /api/v1/books/{isbn}
      404 / 502
 ```
 
+## Устойчивость (retry / backoff / circuit breaker)
+
+Вызовы isbnlib и LLM оборачиваны в две защиты (`app/resilience.py`):
+
+- **Retry с экспоненциальным backoff и jitter** — транзиентные сбои (таймауты,
+  лимиты, обрывы соединения) повторяются до `RETRY_MAX_ATTEMPTS` раз с растущими
+  задержками (`RETRY_BASE_DELAY * multiplier^n`, не более `RETRY_MAX_DELAY`).
+- **Circuit breaker** (отдельный на isbnlib и на LLM) — после
+  `CB_FAILURE_THRESHOLD` подряд неудач вызовы к сервису прекращаются и быстро
+  отклоняются (`CircuitOpenError`), чтобы не добивать падающий апстрим. Через
+  `CB_RECOVERY_TIMEOUT` цепь переходит в HALF_OPEN и пробует несколько запросов;
+  при `CB_SUCCESS_THRESHOLD` успехах снова замыкается, при неудаче — размыкается.
+
+Поведение при разомкнутой цепи:
+
+- **isbnlib** — возвращает `None`, и запрос уходит на LLM-фолбэк.
+- **LLM** — отдаёт `503 Service Unavailable` (это последний резерв).
+
+Состояние breaker'ов живёт всё время работы процесса, поэтому повторные запросы
+не платят полную стоимость ретраев, пока сервис недоступен.
+
 ## Быстрый старт
 
 ```bash
@@ -79,6 +100,12 @@ Swagger UI: http://localhost:8000/docs
 | `LLM_MAX_ITERATIONS` | `5` | Максимум шагов агента (поиск → ответ) |
 | `SEARCH_MAX_RESULTS` | `5` | Результатов на один запрос к DuckDuckGo |
 | `ISBNLIB_TIMEOUT` | `10` | Таймаут isbnlib, сек |
+| `RETRY_MAX_ATTEMPTS` | `3` | Всего попыток на вызов isbnlib/LLM (1 + ретраи) |
+| `RETRY_BASE_DELAY` | `0.5` | Задержка перед первым ретраем, сек |
+| `RETRY_MAX_DELAY` | `8.0` | Максимум задержки одного бэкоффа, сек |
+| `CB_FAILURE_THRESHOLD` | `5` | Подряд неудач до размыкания circuit breaker |
+| `CB_RECOVERY_TIMEOUT` | `30.0` | Секунд до probing разомкнутой цепи |
+| `CB_SUCCESS_THRESHOLD` | `2` | Успешных probe-запросов чтобы снова замкнуть цепь |
 | `CACHE_TTL_SECONDS` | `86400` | Время жизни кэша |
 | `CACHE_MAX_SIZE` | `1024` | Максимум записей в кэше |
 
@@ -90,6 +117,33 @@ uv run pytest
 ```
 
 ## Docker
+
+### Docker Compose
+
+```bash
+cp .env.example .env   # укажите LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+docker compose up --build -d
+```
+
+Сервис будет доступен на http://localhost:8000 (Swagger: http://localhost:8000/docs).
+
+Полезные команды:
+
+```bash
+docker compose logs -f isbn-service   # логи
+docker compose ps                     # статус и healthcheck
+docker compose down                   # остановить
+```
+
+Порт можно переопределить переменной `ISBN_PORT` (по умолчанию 8000):
+
+```bash
+ISBN_PORT=9090 docker compose up -d
+```
+
+Все переменные из таблицы «Конфигурация» читаются из `.env` автоматически.
+
+### Вручную
 
 ```bash
 docker build -t isbn-service .

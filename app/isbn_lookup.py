@@ -5,11 +5,42 @@ import logging
 
 import isbnlib
 
+from .config import get_settings
+from .resilience import (
+    CircuitBreaker,
+    CircuitOpenError,
+    RetryPolicy,
+    retry_with_backoff,
+)
+
 logger = logging.getLogger(__name__)
 
 # isbnlib web services to try, in order. OpenLibrary is reliable;
 # Google Books ("goob") is richer but rate-limits aggressively.
 ISBNLIB_SERVICES = ("openl", "goob")
+
+# Shared circuit breaker + retry policy for all isbnlib calls. Built lazily from
+# settings so the breaker state persists across requests (fail fast while down).
+_breaker: CircuitBreaker | None = None
+_retry: RetryPolicy | None = None
+
+
+def _resilience() -> tuple[CircuitBreaker, RetryPolicy]:
+    global _breaker, _retry
+    if _breaker is None or _retry is None:
+        s = get_settings()
+        _breaker = CircuitBreaker(
+            "isbnlib",
+            failure_threshold=s.cb_failure_threshold,
+            recovery_timeout=s.cb_recovery_timeout,
+            success_threshold=s.cb_success_threshold,
+        )
+        _retry = RetryPolicy(
+            max_attempts=s.retry_max_attempts,
+            base_delay=s.retry_base_delay,
+            max_delay=s.retry_max_delay,
+        )
+    return _breaker, _retry
 
 
 def normalize_isbn(raw: str) -> str | None:
@@ -60,18 +91,38 @@ def _to_book_info(isbn: str, meta: dict) -> dict:
 
 
 async def lookup(isbn: str, timeout: float) -> dict | None:
-    """Look up a book by canonical ISBN-13. Returns a BookInfo dict or None."""
+    """Look up a book by canonical ISBN-13. Returns a BookInfo dict or None.
+
+    The isbnlib call is wrapped in a circuit breaker and retried with backoff.
+    If the breaker is open (isbnlib considered down) we return None so the
+    caller falls back to the LLM instead of piling onto a failing service.
+    """
+    breaker, retry = _resilience()
+
+    async def _attempt() -> dict | None:
+        return await asyncio.wait_for(asyncio.to_thread(_fetch, isbn), timeout)
+
     try:
-        meta = await asyncio.wait_for(asyncio.to_thread(_fetch, isbn), timeout)
+        meta = await breaker.call(
+            lambda: retry_with_backoff(
+                _attempt, retry, description=f"isbnlib lookup {isbn}"
+            )
+        )
+    except CircuitOpenError:
+        logger.warning("isbnlib circuit open; skipping isbnlib for %s", isbn)
+        return None
     except asyncio.TimeoutError:
         logger.warning("isbnlib lookup timed out for %s", isbn)
+        return None
+    except Exception:
+        logger.warning("isbnlib lookup failed for %s", isbn, exc_info=True)
         return None
     if meta is None:
         return None
     book = _to_book_info(isbn, meta)
     try:
         cover = await asyncio.wait_for(asyncio.to_thread(_cover_url, isbn), timeout)
-    except asyncio.TimeoutError:
+    except Exception:
         cover = None
     if cover:
         book["cover_url"] = cover
