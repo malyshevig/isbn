@@ -13,8 +13,12 @@ from .service import (
     InvalidIsbnError,
     LookupUnavailableError,
 )
+from .tracing import setup_tracing
 
 logging.basicConfig(level=logging.INFO)
+
+# Configure Langfuse before the app serves any request.
+setup_tracing(get_settings())
 
 app = FastAPI(
     title="ISBN Book Lookup Service",

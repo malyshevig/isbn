@@ -81,6 +81,17 @@ Swagger UI: http://localhost:8000/docs
 | `ISBNLIB_TIMEOUT` | `10` | Таймаут isbnlib, сек |
 | `CACHE_TTL_SECONDS` | `86400` | Время жизни кэша |
 | `CACHE_MAX_SIZE` | `1024` | Максимум записей в кэше |
+| `LANGFUSE_HOST` | `http://chuk:3000` | Хост Langfuse (LLM-observability) |
+| `LANGFUSE_PUBLIC_KEY` | — | Публичный ключ проекта Langfuse |
+| `LANGFUSE_SECRET_KEY` | — | Секретный ключ проекта Langfuse |
+
+## Observability (Langfuse)
+
+Трассировка LLM-вызовов подключена через Langfuse (drop-in интеграция OpenAI +
+`@observe()` на `find_book` и LLM-fallback). Трассировка **best-effort**: включается
+только если заданы обе пары ключей `LANGFUSE_PUBLIC_KEY` + `LANGFUSE_SECRET_KEY`
+(Langfuse UI → Settings → API Keys). Без ключей сервис работает как обычно,
+трассировка выключена.
 
 ## Тесты
 

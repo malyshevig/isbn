@@ -6,7 +6,8 @@ import logging
 import re
 
 from ddgs import DDGS
-from openai import AsyncOpenAI
+from langfuse import observe
+from langfuse.openai import AsyncOpenAI
 
 from .config import Settings
 
@@ -206,6 +207,7 @@ async def _single_shot_lookup(isbn: str, settings: Settings) -> dict | None:
     return _to_book_info(isbn, data) if data else None
 
 
+@observe()
 async def lookup(isbn: str, settings: Settings) -> dict | None:
     """LLM fallback lookup. Returns a BookInfo dict, None, or raises LookupError."""
     try:

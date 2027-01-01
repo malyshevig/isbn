@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     cache_ttl_seconds: int = 24 * 3600
     cache_max_size: int = 1024
 
+    # --- Langfuse (LLM observability). Tracing is enabled only when both
+    # public and secret keys are set; otherwise it stays a no-op. ---
+    langfuse_host: str = "http://chuk:3000"
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:
