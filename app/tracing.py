@@ -20,6 +20,14 @@ def setup_tracing(settings: Settings) -> None:
         os.environ["LANGFUSE_HOST"] = settings.langfuse_host
         os.environ["LANGFUSE_PUBLIC_KEY"] = settings.langfuse_public_key
         os.environ["LANGFUSE_SECRET_KEY"] = settings.langfuse_secret_key
+        os.environ.pop("LANGFUSE_TRACING_ENABLED", None)
         logger.info("Langfuse tracing enabled (host=%s)", settings.langfuse_host)
     else:
+        # The Langfuse SDK only disables itself when the key variables are
+        # unset; empty values (e.g. "LANGFUSE_PUBLIC_KEY=" in an env_file)
+        # would initialize the client with empty credentials and every span
+        # export would fail with 401 Unauthorized.
+        os.environ.pop("LANGFUSE_PUBLIC_KEY", None)
+        os.environ.pop("LANGFUSE_SECRET_KEY", None)
+        os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
         logger.info("Langfuse tracing disabled (no API keys configured)")
